@@ -1,0 +1,43 @@
+name: HK Transit Push Alert Check
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: push-check
+  cancel-in-progress: false
+
+jobs:
+  check-alerts:
+    name: Trigger /api/push/check
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check active incidents and dispatch Web Push
+        env:
+          PUSH_CHECK_SECRET: ${{ secrets.PUSH_CHECK_SECRET }}
+          CHECK_URL: https://hk-transit-live.cloud.run/api/push/check
+        run: |
+          set -euo pipefail
+          if [ -z "${PUSH_CHECK_SECRET}" ]; then
+            echo "::error::PUSH_CHECK_SECRET is not set in GitHub Actions secrets."
+            exit 1
+          fi
+          HTTP_CODE=$(curl -sS --max-time 60 --retry 2 --retry-delay 5 --retry-connrefused \
+            -o /tmp/push-resp.json \
+            -w "%{http_code}" \
+            -X POST \
+            -H "x-push-secret: ${PUSH_CHECK_SECRET}" \
+            -H "Content-Length: 0" \
+            "${CHECK_URL}")
+          echo "HTTP ${HTTP_CODE}"
+          cat /tmp/push-resp.json || true
+          echo ""
+          if [ "${HTTP_CODE}" != "200" ]; then
+            echo "::error::Push check failed with HTTP ${HTTP_CODE}"
+            exit 1
+          fi
